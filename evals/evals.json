@@ -1,0 +1,44 @@
+{
+  "skill_name": "maxcompute-ddl-gen",
+  "evals": [
+    {
+      "id": 0,
+      "name": "gen-ddl-by-task-name",
+      "prompt": "给 dwd_com_sys_oa_contract_seal_addition_df 这个任务生成建表语句。",
+      "expected_output": "应触发本 skill：用 fetch_task_sql.py 按产出表名拉取该任务 SQL，定位最终写目标表的 SELECT，逐列追踪每个输出字段来源，对涉及的源表用 mc_query.py desc 反查类型+注释，结合 SQL 对该列的处理综合定类型，ds 进 PARTITIONED BY 而非普通列，最终用 render_ddl.py 产出对齐的可执行 DDL（含 DROP TABLE IF EXISTS、COMMENT、PARTITIONED BY (ds STRING ...)、LIFECYCLE 400）。注意 ID 类一律 STRING：id/request_id/apply_user_id 在源表 ods 里是 BIGINT 且 SELECT 未 cast，但目标 DDL 里应为 STRING。",
+      "files": [],
+      "assertions": [
+        {"text": "触发了 maxcompute-ddl-gen，并用 fetch_task_sql.py 拉取任务 SQL（而非反问用户要 SQL）", "type": "manual"},
+        {"text": "逐列追踪输出字段来源，并对涉及的源表用 mc_query.py desc 反查元数据（而非凭空猜类型/注释）", "type": "manual"},
+        {"text": "ID 类字段一律 STRING：id/request_id/apply_user_id 输出为 STRING（即便源表 ods 里是 BIGINT、SELECT 未 cast）", "type": "manual"},
+        {"text": "ds 写在 PARTITIONED BY，不出现在普通列清单里", "type": "manual"},
+        {"text": "输出为可直接执行的对齐 DDL，含 LIFECYCLE 400、表注释、字段注释", "type": "manual"}
+      ]
+    },
+    {
+      "id": 1,
+      "name": "type-inference-cast-and-derived",
+      "prompt": "我有个任务，最终是 INSERT OVERWRITE TABLE dwd_demo_order_df PARTITION(ds='${bizdate}') SELECT '${bizdate}' AS data_date, o.order_id, o.shop_name, CAST(o.amount AS DECIMAL(38,6)) AS amount, COUNT(i.item_id) AS item_cnt FROM oms_order_df o LEFT JOIN oms_order_item_df i ON o.order_id=i.order_id WHERE o.ds=MAX_PT('oms_order_df') AND i.ds=MAX_PT('oms_order_item_df') GROUP BY o.order_id,o.shop_name,o.amount; 帮我生成建表语句。",
+      "expected_output": "用户直接贴了 SQL，直接用。类型应结合 SQL+源字段推断：data_date 来自 ${bizdate} 字面量→STRING；order_id 是 ID 类→STRING（覆盖规则，即便源类型不同）；shop_name 直传源表→取 oms_order_df desc 的真实类型与注释；amount 是 CAST(... AS DECIMAL(38,6))→DECIMAL(38,6)；item_cnt 是 COUNT(...)→BIGINT。ds 进分区不进列。注释从源表 desc 反查、派生列推断。输出可执行 DDL、LIFECYCLE 400、分区 ds。",
+      "files": [],
+      "assertions": [
+        {"text": "用户已贴 SQL 时直接采用，不去重复拉取", "type": "manual"},
+        {"text": "CAST 列类型取目标类型 DECIMAL(38,6)、COUNT 列取 BIGINT、${bizdate} 列取 STRING（类型结合 SQL 语义而非无脑照搬或全 STRING）", "type": "manual"},
+        {"text": "ID 类字段 order_id 取 STRING（即便源类型不同），shop_name 直传取 oms_order_df desc 的真实类型与注释", "type": "manual"},
+        {"text": "ds 进 PARTITIONED BY、不进列清单；输出对齐的可执行 DDL 含 LIFECYCLE 400", "type": "manual"}
+      ]
+    },
+    {
+      "id": 2,
+      "name": "uncommitted-dev-version-awareness",
+      "prompt": "我刚给 dwd_xxx_df 这个任务加了几个字段，保存了但还没提交，帮我出一版最新的 CREATE TABLE。",
+      "expected_output": "核心是别基于过期的字段清单生成。应触发本 skill 用 fetch_task_sql.py 拉取；若拉到的来源是 dev（开发态=已保存未提交）就直接用；若来源是 prod 且开发态存在（说明拉到的是旧生产版、用户的新增字段没在里面），应识别这点并请用户贴当前 SQL 或确认版本，而不是用缺列的旧版直接生成。最终仍产出可执行 DDL（分区 ds、LIFECYCLE 400）。",
+      "files": [],
+      "assertions": [
+        {"text": "用 fetch_task_sql.py 拉取并关注来源(dev/prod)，意识到要基于未提交的当前版本而非过期版本", "type": "manual"},
+        {"text": "当拉到的是旧生产版而存在未提交开发态改动时，提示用户贴当前 SQL/确认版本，而不是用缺列旧版硬生成", "type": "manual"},
+        {"text": "最终输出对齐的可执行 DDL，ds 进分区、含 LIFECYCLE 400", "type": "manual"}
+      ]
+    }
+  ]
+}
